@@ -5,23 +5,30 @@ Used for receiving DICOM SOP Instances transferred from an SCU.
 """
 
 import argparse
+import signal
 import sys
+import threading
 
 from pydicom.uid import (
+    ExplicitVRBigEndian,
     ExplicitVRLittleEndian,
     ImplicitVRLittleEndian,
-    ExplicitVRBigEndian,
 )
 
 from pynetdicom import (
     AE,
-    evt,
     AllStoragePresentationContexts,
     VerificationPresentationContexts,
+    evt,
 )
-from pynetdicom.apps.common import setup_logging, handle_store
 from pynetdicom._globals import ALL_TRANSFER_SYNTAXES, DEFAULT_MAX_LENGTH
-
+from pynetdicom.apps.common import handle_store, setup_logging
+from pynetdicom.apps.storescp.tlsreload import (
+    TLSConfigError,
+    TLSConfigManager,
+    handle_assoc_requested,
+    make_store_handler,
+)
 
 __version__ = "0.6.0"
 
@@ -186,7 +193,42 @@ def _setup_argparser(args=None):
         "--no-echo", help="don't act as a verification SCP", action="store_true"
     )
 
-    return parser.parse_args(args)
+    # TLS Options
+    tls_opts = parser.add_argument_group("TLS Options")
+    tls_opts.add_argument(
+        "--tls-cert",
+        metavar="[f]ile",
+        help=(
+            "use mutual TLS with the PEM encoded server certificate in "
+            "file f; requires --tls-key and --device-certs"
+        ),
+        type=str,
+    )
+    tls_opts.add_argument(
+        "--tls-key",
+        metavar="[f]ile",
+        help="PEM encoded private key matching the --tls-cert certificate",
+        type=str,
+    )
+    tls_opts.add_argument(
+        "--device-certs",
+        metavar="[f]ile",
+        help=(
+            "PEM encoded bundle of the permitted device certificates; "
+            "devices are identified by their TLS client certificate. "
+            "Send SIGHUP to reload --tls-cert, --tls-key and "
+            "--device-certs while running"
+        ),
+        type=str,
+    )
+
+    args = parser.parse_args(args)
+
+    tls_paths = [args.tls_cert, args.tls_key, args.device_certs]
+    if any(tls_paths) and not all(tls_paths):
+        parser.error("--tls-cert, --tls-key and --device-certs must be used together")
+
+    return args
 
 
 def main(args=None):
@@ -216,7 +258,39 @@ def main(args=None):
     elif args.implicit:
         transfer_syntax = [ImplicitVRLittleEndian]
 
-    handlers = [(evt.EVT_C_STORE, handle_store, [args, APP_LOGGER])]
+    # Set up mutual TLS (if requested): devices are admitted by their TLS
+    #   client certificate, not by their Calling AE Title
+    tls_manager = None
+    if all([args.tls_cert, args.tls_key, args.device_certs]):
+        try:
+            tls_manager = TLSConfigManager.from_files(
+                args.tls_cert, args.tls_key, args.device_certs
+            )
+        except TLSConfigError as exc:
+            APP_LOGGER.error(f"Invalid TLS configuration: {exc}")
+            sys.exit(1)
+
+        APP_LOGGER.info(
+            "Mutual TLS enabled: "
+            f"{len(tls_manager.allowlist)} permitted device certificate(s)"
+        )
+
+    if tls_manager is not None:
+        # Gate association requests and every C-STORE on the *current*
+        #   permitted device list
+        handlers = [
+            (evt.EVT_REQUESTED, handle_assoc_requested, [tls_manager, APP_LOGGER]),
+            (
+                evt.EVT_C_STORE,
+                make_store_handler(
+                    tls_manager,
+                    lambda event: handle_store(event, args, APP_LOGGER),
+                    APP_LOGGER,
+                ),
+            ),
+        ]
+    else:
+        handlers = [(evt.EVT_C_STORE, handle_store, [args, APP_LOGGER])]
 
     # Create application entity
     ae = AE(ae_title=args.ae_title)
@@ -236,7 +310,60 @@ def main(args=None):
     ae.acse_timeout = args.acse_timeout
     ae.dimse_timeout = args.dimse_timeout
 
-    ae.start_server((args.bind_address, args.port), evt_handlers=handlers)
+    if tls_manager is None:
+        ae.start_server((args.bind_address, args.port), evt_handlers=handlers)
+        return
+
+    # With TLS the server must be reachable for runtime configuration
+    #   updates, so run it non-blocking and keep the main thread free for
+    #   signal handling
+    server = ae.start_server(
+        (args.bind_address, args.port),
+        block=False,
+        ssl_context=tls_manager.ssl_context,
+        evt_handlers=handlers,
+    )
+    tls_manager.register_server(server)
+
+    # The signal handler only records the request; the actual reload runs
+    #   in the normal flow of the main thread
+    reload_requested = threading.Event()
+    if hasattr(signal, "SIGHUP"):
+
+        def _request_reload(signum, frame):
+            reload_requested.set()
+
+        signal.signal(signal.SIGHUP, _request_reload)
+
+    def _reload_tls_configuration():
+        try:
+            material = tls_manager.update(
+                args.tls_cert, args.tls_key, args.device_certs
+            )
+        except TLSConfigError as exc:
+            APP_LOGGER.error(f"TLS configuration update rejected: {exc}")
+            APP_LOGGER.error(
+                "The previous server certificate and device permissions "
+                "remain in effect"
+            )
+        else:
+            APP_LOGGER.info(
+                "TLS configuration updated: server certificate "
+                f"{material.server_certificate[:16]}..., "
+                f"{len(material.allowlist)} permitted device "
+                "certificate(s)"
+            )
+
+    try:
+        while True:
+            reload_requested.wait(3600)
+            if reload_requested.is_set():
+                reload_requested.clear()
+                _reload_tls_configuration()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.shutdown()
 
 
 if __name__ == "__main__":

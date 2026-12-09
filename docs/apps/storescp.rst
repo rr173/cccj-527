@@ -117,6 +117,32 @@ Miscellaneous
 ``--no-echo``
             don't act as a verification SCP
 
+TLS Options
+-----------
+``--tls-cert [f]ile (str)``
+            use mutual TLS with the PEM encoded server certificate in
+            ``f``; requires ``--tls-key`` and ``--device-certs``
+``--tls-key [f]ile (str)``
+            PEM encoded private key matching the ``--tls-cert``
+            certificate
+``--device-certs [f]ile (str)``
+            PEM encoded bundle of the permitted device certificates
+
+When mutual TLS is enabled, devices are identified by their TLS client
+certificate rather than by their Calling AE Title (which multiple devices
+may share): the certificate must verify against the permitted device
+certificates during the TLS handshake, and must still be permitted when
+each association and each C-STORE request is handled.
+
+While the application is running, sending it ``SIGHUP`` reloads all three
+files in the same process: after a successful reload, new connections use
+the new server certificate and the new permitted device list takes effect
+immediately, including for associations that were established before the
+reload. C-STORE requests already being processed are allowed to finish.
+If the new files are invalid — for example if the server certificate and
+private key don't match — the whole update is rejected and the previous
+certificate and device permissions remain in effect.
+
 
 DICOM Conformance
 =================
