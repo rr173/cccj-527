@@ -112,6 +112,117 @@ Database Options
             remove all entries from the database and delete the corresponding
             stored instances
 
+Online Migration Options
+------------------------
+``--migrate``
+            start (or resume) an online migration from the source catalog to
+            the target catalog. The service keeps serving DICOM throughout
+            and switches to the target automatically once the bulk copy and
+            verification have completed.
+``--target-database-url [u]rl (str)``
+            SQLAlchemy URL of the target catalog, for example
+            ``postgresql+psycopg2://user:password@host:5432/dbname`` or a
+            SQLite URL such as ``sqlite:////var/lib/qrscp/target.sqlite``.
+``--target-instance-location [d]irectory (str)``
+            directory used to store target-side SOP Instance objects
+``--migration-state [f]ile (str)``
+            JSON file used to persist the migration phase and progress so
+            the migration survives a restart
+``--migration-status``
+            print the persisted migration status and exit without starting
+            the server
+``--migration-wait [s]econds (float)``
+            block at startup until the migration has switched, or up to
+            *s* seconds; without a value, wait indefinitely
+
+
+Online migration to a PostgreSQL catalog
+========================================
+
+.. versionadded:: 1.2
+
+The original deployment stores object metadata in a flat SQLite database
+(the *source* catalog) and object files in a single storage directory. The
+online migration feature moves a live archive onto a normalised catalog
+(the *target*) that may be hosted by PostgreSQL, **without taking the
+service offline** and without requiring SCUs to reconnect.
+
+Scope
+-----
+The migration covers Explicit VR Little Endian, uncompressed Secondary
+Capture Image Storage objects received via C-STORE. Queries use the Study
+Root IMAGE-level C-FIND and retrievals use the peer-level C-GET.
+
+How it works
+------------
+The service runs a :class:`~pynetdicom.apps.qrscp.router.MigrationRouter`
+in front of the catalog backends and moves through three phases:
+
+1. ``sole_source`` - the original single-catalog behaviour.
+2. ``migrating`` - a background worker bulk-copies the source catalog into
+   the target while the service keeps serving DICOM:
+
+   * every confirmed C-STORE is written to the **target first** (object
+     file and catalog metadata in one transaction) and then mirrored to the
+     source, so the target always holds the newest confirmed version;
+   * C-FIND fans out to both catalogs and returns the union, preferring the
+     target record for any SOP Instance UID present in both;
+   * each C-GET returns the immutable object file referenced by the catalog
+     record that matched, so every retrieval returns the complete object
+     corresponding to its catalog hit.
+
+   If an acquisition client resends an object with the same *SOP Instance
+   UID* during the window, the later confirmed store replaces the earlier
+   one; a read overlapping the update may observe either version, but the
+   bulk copy never downgrades an already-confirmed update.
+3. ``sole_target`` - the bulk copy and verification have completed and all
+   traffic is served from the target. The source is never queried again.
+
+Object files on the target are stored immutably using content-hashed
+filenames (``<SOPInstanceUID>.<sha256>``), so a catalog record always
+identifies one exact, unchanging version of an object. Different objects
+may share local patient, study, series or instance numbers; the *SOP
+Instance UID* remains the unique key and distinct UIDs are always kept as
+distinct objects.
+
+The target may already contain data. Pre-existing target objects whose
+*SOP Instance UID* differs from any source UID are preserved unchanged.
+
+Running a migration
+-------------------
+Start the service with both catalogs configured and the ``--migrate``
+flag, pointing the target at an (empty or pre-populated) PostgreSQL
+database::
+
+    python -m pynetdicom qrscp \
+        --database-location /var/lib/qrscp/instances.sqlite \
+        --instance-location /var/lib/qrscp/instances \
+        --target-database-url \
+            postgresql+psycopg2://qrscp:secret@db.example.com:5432/archive \
+        --target-instance-location /var/lib/qrscp/instances_target \
+        --migration-state /var/lib/qrscp/migration_state.json \
+        --migrate
+
+Associations established before the switch remain usable throughout; no
+reconnection is required. The same DICOM address and AE Title are used for
+the whole process.
+
+Deciding when to remove the old volume
+--------------------------------------
+Monitor the persisted state file or use ``--migration-status``. The source
+catalog and object volume are only safe to remove once the reported phase
+is ``sole_target`` with no error (equivalently, the router's
+``can_retire_source`` is ``True``)::
+
+    python -m pynetdicom qrscp --migration-status \
+        --migration-state /var/lib/qrscp/migration_state.json
+
+After the switch, restart the service with only the target configured (no
+``--database-location``/``--instance-location``). The persisted state makes
+the service come up directly in ``sole_target`` mode, so the old catalog
+database and storage volume can be unmounted and the service continues to
+query, retrieve and receive images.
+
 
 Configuration File
 ==================

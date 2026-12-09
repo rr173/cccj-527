@@ -1,13 +1,17 @@
-"""Event handlers for qrscp.py"""
+"""Event handlers for qrscp.py
+
+The handlers are storage-backend agnostic: all routing decisions are made
+by the supplied :class:`~pynetdicom.apps.qrscp.router.MigrationRouter`,
+which may front the original SQLite catalog, the new PostgreSQL-capable
+catalog, or both during an online migration.
+"""
 
 import os
 
 from pydicom import dcmread
 
-from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker
-
-from pynetdicom.apps.qrscp.db import add_instance, search, InvalidIdentifier, Instance
+from pynetdicom.apps.qrscp.catalog import InvalidIdentifier
+from pynetdicom.apps.qrscp.router import SOLE_SOURCE, MIGRATING, SOLE_TARGET
 
 
 def handle_echo(event, cli_config, logger):
@@ -35,15 +39,15 @@ def handle_echo(event, cli_config, logger):
     return 0x0000
 
 
-def handle_find(event, db_path, cli_config, logger):
+def handle_find(event, router, cli_config, logger):
     """Handler for evt.EVT_C_FIND.
 
     Parameters
     ----------
     event : pynetdicom.events.Event
         The C-FIND request :class:`~pynetdicom.events.Event`.
-    db_path : str
-        The database path to use with create_engine().
+    router : pynetdicom.apps.qrscp.router.MigrationRouter
+        The catalog router.
     cli_config : dict
         A :class:`dict` containing configuration settings passed via CLI.
     logger : logging.Logger
@@ -67,56 +71,48 @@ def handle_find(event, db_path, cli_config, logger):
         "ModalityWorklistInformationModelFind",
     ):
         yield 0x0000, None
-    else:
-        engine = create_engine(db_path)
-        with engine.connect() as conn:  # noqa: F841
-            Session = sessionmaker(bind=engine)
-            session = Session()
-            # Search database using Identifier as the query
-            try:
-                matches = search(model, event.identifier, session)
+        return
 
-            except InvalidIdentifier as exc:
-                session.rollback()
-                logger.error("Invalid C-FIND Identifier received")
-                logger.error(str(exc))
-                yield 0xA900, None
-                return
-            except Exception as exc:
-                session.rollback()
-                logger.error("Exception occurred while querying database")
-                logger.exception(exc)
-                yield 0xC320, None
-                return
-            finally:
-                session.close()
+    try:
+        matches = router.find(model, event.identifier)
+    except InvalidIdentifier as exc:
+        logger.error("Invalid C-FIND Identifier received")
+        logger.error(str(exc))
+        yield 0xA900, None
+        return
+    except Exception as exc:  # noqa: BLE001
+        logger.error("Exception occurred while querying the catalogs")
+        logger.exception(exc)
+        yield 0xC320, None
+        return
 
-        # Yield results
-        for match in matches:
-            if event.is_cancelled:
-                yield 0xFE00, None
-                return
+    # Yield results
+    for match in matches:
+        if event.is_cancelled:
+            yield 0xFE00, None
+            return
 
-            try:
-                response = match.as_identifier(event.identifier, model)
-                response.RetrieveAETitle = event.assoc.ae.ae_title
-            except Exception as exc:
-                logger.error("Error creating response Identifier")
-                logger.exception(exc)
-                yield 0xC322, None
+        try:
+            response = match.as_identifier(event.identifier, model)
+            response.RetrieveAETitle = event.assoc.ae.ae_title
+        except Exception as exc:  # noqa: BLE001
+            logger.error("Error creating response Identifier")
+            logger.exception(exc)
+            yield 0xC322, None
+            return
 
-            yield 0xFF00, response
+        yield 0xFF00, response
 
 
-def handle_get(event, db_path, cli_config, logger):
+def handle_get(event, router, cli_config, logger):
     """Handler for evt.EVT_C_GET.
 
     Parameters
     ----------
     event : pynetdicom.events.Event
         The C-GET request :class:`~pynetdicom.events.Event`.
-    db_path : str
-        The database path to use with create_engine().
+    router : pynetdicom.apps.qrscp.router.MigrationRouter
+        The catalog router.
     cli_config : dict
         A :class:`dict` containing configuration settings passed via CLI.
     logger : logging.Logger
@@ -137,32 +133,25 @@ def handle_get(event, db_path, cli_config, logger):
 
     model = event.request.AffectedSOPClassUID
 
-    engine = create_engine(db_path)
-    with engine.connect() as conn:  # noqa: F841
-        Session = sessionmaker(bind=engine)
-        session = Session()
-        # Search database using Identifier as the query
-        try:
-            matches = search(model, event.identifier, session)
-        except InvalidIdentifier as exc:
-            session.rollback()
-            logger.error("Invalid C-GET Identifier received")
-            logger.error(str(exc))
-            yield 0xA900, None
-            return
-        except Exception as exc:
-            session.rollback()
-            logger.error("Exception occurred while querying database")
-            logger.exception(exc)
-            yield 0xC420, None
-            return
-        finally:
-            session.close()
+    try:
+        matches = router.find(model, event.identifier)
+    except InvalidIdentifier as exc:
+        logger.error("Invalid C-GET Identifier received")
+        logger.error(str(exc))
+        yield 0xA900, None
+        return
+    except Exception as exc:  # noqa: BLE001
+        logger.error("Exception occurred while querying the catalogs")
+        logger.exception(exc)
+        yield 0xC420, None
+        return
 
     # Yield number of sub-operations
     yield len(matches)
 
-    # Yield results
+    # Yield results - each match references the immutable object file that
+    # corresponded to its catalog record at query time, so every sub-operation
+    # returns the complete object matching that record.
     for match in matches:
         if event.is_cancelled:
             yield 0xFE00, None
@@ -170,15 +159,16 @@ def handle_get(event, db_path, cli_config, logger):
 
         try:
             ds = dcmread(match.filename)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001
             logger.error(f"Error reading file: {match.filename}")
             logger.exception(exc)
             yield 0xC421, None
+            continue
 
         yield 0xFF00, ds
 
 
-def handle_move(event, destinations, db_path, cli_config, logger):
+def handle_move(event, destinations, router, cli_config, logger):
     """Handler for evt.EVT_C_MOVE.
 
     Parameters
@@ -188,8 +178,8 @@ def handle_move(event, destinations, db_path, cli_config, logger):
     destinations : dict
         A :class:`dict` containing know move destinations as
         ``{b'AE_TITLE: (addr, port)}``
-    db_path : str
-        The database path to use with create_engine().
+    router : pynetdicom.apps.qrscp.router.MigrationRouter
+        The catalog router.
     cli_config : dict
         A :class:`dict` containing configuration settings passed via CLI.
     logger : logging.Logger
@@ -222,33 +212,21 @@ def handle_move(event, destinations, db_path, cli_config, logger):
         return
 
     model = event.request.AffectedSOPClassUID
-    engine = create_engine(db_path)
-    with engine.connect() as conn:  # noqa: F841
-        Session = sessionmaker(bind=engine)
-        session = Session()
-        # Search database using Identifier as the query
-        try:
-            matches = search(model, event.identifier, session)
-        except InvalidIdentifier as exc:
-            session.rollback()
-            logger.error("Invalid C-MOVE Identifier received")
-            logger.error(str(exc))
-            yield 0xA900, None
-            return
-        except Exception as exc:
-            session.rollback()
-            logger.error("Exception occurred while querying database")
-            logger.exception(exc)
-            yield 0xC520, None
-            return
-        finally:
-            session.close()
+    try:
+        matches = router.find(model, event.identifier)
+    except InvalidIdentifier as exc:
+        logger.error("Invalid C-MOVE Identifier received")
+        logger.error(str(exc))
+        yield 0xA900, None
+        return
+    except Exception as exc:  # noqa: BLE001
+        logger.error("Exception occurred while querying the catalogs")
+        logger.exception(exc)
+        yield 0xC520, None
+        return
 
     # Yield `Move Destination` IP and port, plus required contexts
-    # We should be able to reduce the number of contexts by using the
-    # implicit context conversion between:
-    #   implicit VR <-> explicit VR <-> deflated transfer syntaxes
-    contexts = list(set([ii.context for ii in matches]))
+    contexts = list({row.context for row in matches})
     yield addr, port, {"contexts": contexts[:128]}
 
     # Yield number of sub-operations
@@ -262,25 +240,24 @@ def handle_move(event, destinations, db_path, cli_config, logger):
 
         try:
             ds = dcmread(match.filename)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001
             logger.error(f"Error reading file: {match.filename}")
             logger.exception(exc)
             yield 0xC521, None
+            continue
 
         yield 0xFF00, ds
 
 
-def handle_store(event, storage_dir, db_path, cli_config, logger):
+def handle_store(event, router, cli_config, logger):
     """Handler for evt.EVT_C_STORE.
 
     Parameters
     ----------
     event : pynetdicom.events.Event
         The C-STORE request :class:`~pynetdicom.events.Event`.
-    storage_dir : str
-        The path to the directory where instances will be stored.
-    db_path : str
-        The database path to use with create_engine().
+    router : pynetdicom.apps.qrscp.router.MigrationRouter
+        The catalog router.
     cli_config : dict
         A :class:`dict` containing configuration settings passed via CLI.
     logger : logging.Logger
@@ -288,10 +265,8 @@ def handle_store(event, storage_dir, db_path, cli_config, logger):
 
     Returns
     -------
-    int or pydicom.dataset.Dataset
-        The C-STORE response's *Status*. If the storage operation is successful
-        but the dataset couldn't be added to the database then the *Status*
-        will still be ``0x0000`` (Success).
+    int
+        The C-STORE response's *Status*.
     """
     requestor = event.assoc.requestor
     timestamp = event.timestamp.strftime("%Y-%m-%d %H:%M:%S")
@@ -302,58 +277,64 @@ def handle_store(event, storage_dir, db_path, cli_config, logger):
         ds = event.dataset
         # Remove any Group 0x0002 elements that may have been included
         ds = ds[0x00030000:]
-        sop_instance = ds.SOPInstanceUID
-    except Exception as exc:
+        sop_instance = str(ds.SOPInstanceUID)
+    except Exception as exc:  # noqa: BLE001
         logger.error("Unable to decode the dataset")
         logger.exception(exc)
         # Unable to decode dataset
         return 0xC210
 
-    # Add the file meta information elements - must be before adding to DB
+    # Add the file meta information elements
     ds.file_meta = event.file_meta
 
     logger.info(f"SOP Instance UID '{sop_instance}'")
+    phase = router.phase
 
-    # Try and add the instance to the database
-    #   If we fail then don't even try to store
-    fpath = os.path.join(storage_dir, sop_instance)
-
-    if os.path.exists(fpath):
-        logger.warning("Instance already exists in storage directory, overwriting")
-
-    try:
-        ds.save_as(fpath, write_like_original=False)
-    except Exception as exc:
-        logger.error("Failed writing instance to storage directory")
-        logger.exception(exc)
-        # Failed - Out of Resources
-        return 0xA700
-
-    logger.info("Instance written to storage directory")
-
-    # Dataset successfully written, try to add to/update database
-    engine = create_engine(db_path)
-    with engine.connect() as conn:  # noqa: F841
-        Session = sessionmaker(bind=engine)
-        session = Session()
-
-        try:
-            # Path is relative to the database file
-            matches = (
-                session.query(Instance)
-                .filter(Instance.sop_instance_uid == ds.SOPInstanceUID)
-                .all()
+    if phase == SOLE_SOURCE:
+        # Preserve the original legacy behaviour: the object is written to
+        # the storage directory first and a catalog failure does not change
+        # the successful C-STORE response.
+        storage_dir = router.source.storage_dir
+        fpath = os.path.join(storage_dir, sop_instance)
+        if os.path.exists(fpath):
+            logger.warning(
+                "Instance already exists in storage directory, overwriting"
             )
-            add_instance(ds, session, os.path.abspath(fpath))
-            if not matches:
-                logger.info("Instance added to database")
-            else:
-                logger.info("Database entry for instance updated")
-        except Exception as exc:
-            session.rollback()
+        try:
+            ds.save_as(fpath, write_like_original=False)
+        except Exception as exc:  # noqa: BLE001
+            logger.error("Failed writing instance to storage directory")
+            logger.exception(exc)
+            # Failed - Out of Resources
+            return 0xA700
+
+        logger.info("Instance written to storage directory")
+        try:
+            router.store_legacy_metadata(ds, fpath)
+        except Exception as exc:  # noqa: BLE001
             logger.error("Unable to add instance to the database")
             logger.exception(exc)
-        finally:
-            session.close()
+        return 0x0000
 
+    if phase == MIGRATING:
+        try:
+            router.store_migrating(ds)
+        except Exception as exc:  # noqa: BLE001
+            logger.error("Failed to persist instance during migration")
+            logger.exception(exc)
+            # Failed - Out of Resources: the object was not confirmed
+            return 0xA700
+
+        logger.info("Instance confirmed on target and mirrored to source")
+        return 0x0000
+
+    # SOLE_TARGET
+    try:
+        router.store_target(ds)
+    except Exception as exc:  # noqa: BLE001
+        logger.error("Failed writing instance to target storage")
+        logger.exception(exc)
+        return 0xA700
+
+    logger.info("Instance written to target storage and catalog")
     return 0x0000

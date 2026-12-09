@@ -1,8 +1,15 @@
 #!/usr/bin/env python
-"""A Verification, Storage and Query/Retrieve SCP application."""
+"""A Verification, Storage and Query/Retrieve SCP application.
+
+In addition to the original single-catalog (SQLite) deployment, qrscp
+supports an *online migration* to a second, normalised catalog that may be
+hosted by PostgreSQL. See :mod:`pynetdicom.apps.qrscp.router` for the
+routing and consistency guarantees.
+"""
 
 import argparse
 from configparser import ConfigParser
+import json
 import os
 import sys
 
@@ -39,7 +46,8 @@ from pynetdicom.apps.qrscp.handlers import (
     handle_move,
     handle_store,
 )
-from pynetdicom.apps.qrscp import db
+from pynetdicom.apps.qrscp import catalog, db
+from pynetdicom.apps.qrscp.router import MigrationRouter, SOLE_TARGET
 
 # Use `None` for empty values
 pydicom.config.use_none_as_empty_text_VR_value = True
@@ -59,7 +67,7 @@ _handlers._send_c_store_rq = _dont_log
 _handlers._recv_c_store_rsp = _dont_log
 
 
-__version__ = "1.1.0"
+__version__ = "1.2.0"
 
 
 def _log_config(config, logger):
@@ -80,6 +88,11 @@ def _log_config(config, logger):
     logger.debug(f"    ACSE: {acse}, DIMSE: {dimse}, Network: {network}")
     logger.debug(f"  Storage directory: {app['instance_location']}")
     logger.debug(f"  Database location: {app['database_location']}")
+    if app.get("target_database_url"):
+        logger.debug(f"  Target database: {app['target_database_url']}")
+        logger.debug(
+            f"  Target storage directory: {app['target_instance_location']}"
+        )
 
     if config.sections():
         logger.debug("  Move destinations: ")
@@ -201,30 +214,81 @@ def _setup_argparser(args=None):
     db_opts.add_argument(
         "--database-location",
         metavar="[f]ile",
-        help="override the location of the database using file f",
+        help="override the location of the source database using file f",
         type=str,
     )
     db_opts.add_argument(
         "--instance-location",
         metavar="[d]irectory",
-        help=("override the configured instance storage location to directory d"),
+        help=("override the configured source instance storage location to directory d"),
         type=str,
     )
     db_opts.add_argument(
         "--clean",
         help=(
-            "remove all entries from the database and delete the "
+            "remove all entries from the source database and delete the "
             "corresponding stored instances"
         ),
         action="store_true",
+    )
+
+    mig_opts = parser.add_argument_group("Online Migration Options")
+    mig_opts.add_argument(
+        "--migrate",
+        help=(
+            "start (or resume) an online migration from the source catalog to "
+            "the target catalog. The service keeps serving DICOM throughout "
+            "and switches to the target automatically once complete."
+        ),
+        action="store_true",
+    )
+    mig_opts.add_argument(
+        "--target-database-url",
+        metavar="[u]rl",
+        help=(
+            "SQLAlchemy URL of the target catalog, e.g. "
+            "postgresql+psycopg2://user:pass@host:5432/dbname"
+        ),
+        type=str,
+    )
+    mig_opts.add_argument(
+        "--target-instance-location",
+        metavar="[d]irectory",
+        help="directory used to store target-side SOP Instance objects",
+        type=str,
+    )
+    mig_opts.add_argument(
+        "--migration-state",
+        metavar="[f]ile",
+        help="JSON file used to persist the migration phase and progress",
+        type=str,
+    )
+    mig_opts.add_argument(
+        "--migration-status",
+        help=(
+            "print the persisted migration status and exit without starting "
+            "the server"
+        ),
+        action="store_true",
+    )
+    mig_opts.add_argument(
+        "--migration-wait",
+        metavar="[s]econds",
+        help=(
+            "block at startup until the migration has switched, or up to s "
+            "seconds (default: wait indefinitely)"
+        ),
+        nargs="?",
+        const="-1",
+        type=float,
     )
 
     return parser.parse_args(args)
 
 
 def clean(db_path, instance_path, logger):
-    """Remove all entries from the database and delete the corresponding
-    stored instances.
+    """Remove all entries from the source database and delete the
+    corresponding stored instances.
 
     Parameters
     ----------
@@ -288,6 +352,72 @@ def clean(db_path, instance_path, logger):
         return database_cleaned and storage_cleaned
 
 
+def _build_router(config, args, instance_dir, db_path, logger):
+    """Construct the :class:`MigrationRouter` for this run.
+
+    Returns
+    -------
+    MigrationRouter
+    """
+    app = config["DEFAULT"]
+    target_url = (args.target_database_url or app.get("target_database_url") or "").strip()
+    target_dir_cfg = (
+        args.target_instance_location
+        or app.get("target_instance_location")
+        or "instances_target"
+    )
+    target_dir = os.path.abspath(
+        target_dir_cfg
+        if os.path.isabs(target_dir_cfg)
+        else os.path.join(os.path.dirname(instance_dir), target_dir_cfg)
+    )
+    state_cfg = (
+        args.migration_state
+        or app.get("migration_state_location")
+        or "migration_state.json"
+    )
+    state_path = os.path.abspath(
+        state_cfg
+        if os.path.isabs(state_cfg)
+        else os.path.join(os.path.dirname(instance_dir), state_cfg)
+    )
+
+    source = catalog.LegacyBackend("source", db_path, instance_dir)
+    source.create_schema()
+
+    if not target_url:
+        # Original, single-catalog deployment.
+        return MigrationRouter(source=source, target=None, state_path=state_path)
+
+    target = catalog.NormalizedBackend("target", target_url, target_dir)
+    target.create_schema()
+
+    router = MigrationRouter(
+        source=source, target=target, state_path=state_path
+    )
+    state = router.read_state()
+    if state and state.get("phase") == SOLE_TARGET:
+        # A previous run completed the migration. Keep serving the target
+        # exclusively; the source catalog/volume may already be gone, so it
+        # is not required for correct operation.
+        logger.info("Completed migration state found; serving target catalog only")
+        router = MigrationRouter(
+            source=None, target=target, state_path=state_path
+        )
+        router._set_phase(SOLE_TARGET)
+    elif args.migrate or (state and state.get("phase") == "migrating"):
+        logger.info("Starting online migration to target catalog")
+        router.start_migration()
+    else:
+        # Target configured but no migration requested: run the dual-catalog
+        # routing without starting the bulk copy worker (e.g. for checks).
+        logger.info(
+            "Target catalog configured; use --migrate to begin the bulk copy"
+        )
+
+    return router
+
+
 def main(args=None):
     """Run the application."""
     args = _setup_argparser(args)
@@ -324,6 +454,12 @@ def main(args=None):
         config["DEFAULT"]["database_location"] = args.database_location
     if args.instance_location:
         config["DEFAULT"]["instance_location"] = args.instance_location
+    if args.target_database_url:
+        config["DEFAULT"]["target_database_url"] = args.target_database_url
+    if args.target_instance_location:
+        config["DEFAULT"]["target_instance_location"] = args.target_instance_location
+    if args.migration_state:
+        config["DEFAULT"]["migration_state_location"] = args.migration_state
 
     # Log configuration settings
     _log_config(config, APP_LOGGER)
@@ -338,12 +474,31 @@ def main(args=None):
 
     # Use default or specified configuration file
     current_dir = os.path.abspath(os.path.dirname(__file__))
-    instance_dir = os.path.join(current_dir, app_config["instance_location"])
-    db_path = os.path.join(current_dir, app_config["database_location"])
-
-    # The path to the database
-    db_path = f"sqlite:///{db_path}"
+    instance_dir = os.path.abspath(
+        app_config["instance_location"]
+        if os.path.isabs(app_config["instance_location"])
+        else os.path.join(current_dir, app_config["instance_location"])
+    )
+    db_location = app_config["database_location"]
+    if "://" not in db_location:
+        db_location = os.path.join(current_dir, db_location)
+        db_path = f"sqlite:///{db_location}"
+    else:
+        db_path = db_location
     db.create(db_path)
+
+    # Standalone status check: do not start the server.
+    if args.migration_status:
+        state_path = args.migration_state or os.path.join(
+            os.path.dirname(instance_dir),
+            app_config.get("migration_state_location", "migration_state.json"),
+        )
+        if os.path.exists(state_path):
+            with open(state_path, "r", encoding="utf-8") as f:
+                print(json.dumps(json.load(f), indent=2, sort_keys=True))
+        else:
+            print("No migration state file found; no migration has run.")
+        sys.exit()
 
     # Clean up the database and storage directory
     if args.clean:
@@ -361,6 +516,21 @@ def main(args=None):
 
     # Try to create the instance storage directory
     os.makedirs(instance_dir, exist_ok=True)
+
+    router = _build_router(config, args, instance_dir, db_path, APP_LOGGER)
+
+    if args.migration_wait is not None:
+        timeout = None if args.migration_wait < 0 else args.migration_wait
+        try:
+            switched = router.wait_until_switched(timeout=timeout)
+        except Exception as exc:  # noqa: BLE001
+            APP_LOGGER.error("Migration failed: %s", exc)
+            sys.exit(1)
+        if not switched:
+            APP_LOGGER.warning(
+                "Migration wait timed out after %s seconds; continuing to serve",
+                timeout,
+            )
 
     ae = AE(app_config["ae_title"])
     ae.maximum_pdu_size = app_config.getint("max_pdu")
@@ -398,16 +568,27 @@ def main(args=None):
     # Set our handler bindings
     handlers = [
         (evt.EVT_C_ECHO, handle_echo, [args, APP_LOGGER]),
-        (evt.EVT_C_FIND, handle_find, [db_path, args, APP_LOGGER]),
-        (evt.EVT_C_GET, handle_get, [db_path, args, APP_LOGGER]),
-        (evt.EVT_C_MOVE, handle_move, [dests, db_path, args, APP_LOGGER]),
-        (evt.EVT_C_STORE, handle_store, [instance_dir, db_path, args, APP_LOGGER]),
+        (evt.EVT_C_FIND, handle_find, [router, args, APP_LOGGER]),
+        (evt.EVT_C_GET, handle_get, [router, args, APP_LOGGER]),
+        (evt.EVT_C_MOVE, handle_move, [dests, router, args, APP_LOGGER]),
+        (evt.EVT_C_STORE, handle_store, [router, args, APP_LOGGER]),
     ]
 
-    # Listen for incoming association requests
-    ae.start_server(
-        (app_config["bind_address"], app_config.getint("port")), evt_handlers=handlers
+    APP_LOGGER.info(
+        "qrscp listening on %s:%s (routing phase: %s)",
+        app_config["bind_address"] or "all interfaces",
+        app_config.getint("port"),
+        router.phase,
     )
+
+    try:
+        # Listen for incoming association requests
+        ae.start_server(
+            (app_config["bind_address"], app_config.getint("port")),
+            evt_handlers=handlers,
+        )
+    finally:
+        router.shutdown()
 
 
 if __name__ == "__main__":

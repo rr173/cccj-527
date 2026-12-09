@@ -64,6 +64,39 @@ python3 smoke_aliases.py
 
 Logs, receipts and JSON gate results are written under `runs/`.
 
+## qrscp online migration E2E
+
+`run_migration.py` verifies the qrscp online migration from the legacy
+flat SQLite catalog to a normalised PostgreSQL catalog while the archive
+keeps serving DICOM:
+
+* a populated legacy SQLite source and an empty PostgreSQL target (which
+  is first seeded with distinct-UID pre-existing instances);
+* two acquisition clients on independent associations established
+  **before** the switch, concurrently sending new instances and same-UID
+  updates, plus an independent query association continuously validating
+  Study Root IMAGE-level C-FIND and peer-level C-GET results against the
+  confirmed stores (fields and pixel content);
+* the migration/routing switch completes while writes are still in flight
+  (the report prints how many confirmed stores landed before vs after the
+  switch instant) with zero unexpected failures and no reconnects;
+* after the switch the source catalog and volume are removed and the
+  service is restarted against PostgreSQL only; the same data remains
+  queryable/retrievable and new stores still succeed.
+
+Only Explicit VR Little Endian, uncompressed Secondary Capture objects are
+used. A PostgreSQL server is required; point the harness at it with
+`QRSCP_PG_URL` (default `postgresql+psycopg2://qrscp@localhost:15432/qrscp_e2e`).
+
+```bash
+QRSCP_PG_URL=postgresql+psycopg2://user@host:5432/db python3 run_migration.py
+```
+
+The unit-level catalog/router tests (including the same scenarios against
+both SQLite and PostgreSQL when `QRSCP_TEST_PG_URL` is set) live in
+`pynetdicom/apps/tests/test_qrscp_migration.py`.
+
+
 ## Manual launch
 
 ```bash

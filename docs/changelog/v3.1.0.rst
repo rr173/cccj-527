@@ -1,0 +1,27 @@
+.. _v3.1.0:
+
+3.1.0
+=====
+
+Features
+--------
+
+Added online migration support to the ``qrscp`` application. A running
+archive using the original flat SQLite catalog can be migrated to a
+normalised catalog hosted by PostgreSQL without taking the service
+offline:
+
+* new ``--migrate``, ``--target-database-url``,
+  ``--target-instance-location``, ``--migration-state``,
+  ``--migration-status`` and ``--migration-wait`` options;
+* a background bulk copy with verification while the service continues to
+  accept C-STORE, C-FIND and C-GET;
+* confirmed stores are written to the target first and mirrored to the
+  source; later same-UID stores replace earlier ones and are never
+  downgraded by the bulk copy;
+* queries fan out to both catalogs during the migration and switch to the
+  target once complete, with the same DICOM address and AE Title
+  throughout and no association reconnects;
+* the migration phase and progress are persisted, so after the switch the
+  source catalog and object volume can be removed and the service
+  restarted against the target catalog only.
