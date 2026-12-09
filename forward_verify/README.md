@@ -118,3 +118,42 @@ gw = ForwardingGateway(GatewayConfig(
 ))
 gw.start()  # blocking
 ```
+
+## qrscp named-snapshot E2E
+
+`run_snapshots.py` verifies the optional named-snapshot feature added to the
+standalone SQLite qrscp archive (`pynetdicom/apps/qrscp/snapshots.py`, enabled
+with `--snapshots-enabled`). It drives the real qrscp process over DIMSE and
+covers:
+
+* named snapshot create/read/release while acquisition C-STOREs continue,
+  including Study Root IMAGE-level C-FIND (catalog fields) and peer-level
+  C-GET (full pixels) scoped to a snapshot through the private `QRSCPPY`
+  Identifier element (0049,1010);
+* immutability: later additions and same-UID replacements never enter an
+  existing snapshot, repeated retrievals return identical versions, and the
+  views survive a process restart;
+* release semantics: new requests can no longer use a released snapshot while
+  an already-started C-GET still completes, because persistent read leases pin
+  the backing object files;
+* the **4 x 16 MiB reclamation budget**: the same UID group is rewritten in
+  four ~16 MiB batches using distinct hard-to-compress pixels; after releasing
+  the early-batch snapshots, ending their reads and reclaiming, the archive's
+  actual allocated disk blocks (including WAL/SHM) are within 8 MiB of an
+  archive that only ever stored the last batch;
+* forced-kill recovery under two concurrent uploads, two concurrent snapshot
+  reads and concurrent reclamation: stale leases/temp files are cleaned on
+  restart, confirmed writes and snapshots never roll back, and no
+  half-written update appears in any view.
+
+Only Explicit VR Little Endian, uncompressed Secondary Capture objects are
+used. Run:
+
+```bash
+python3 run_snapshots.py
+# optional: QRSCP_SNAP_DIR=/path/to/workdir python3 run_snapshots.py
+```
+
+The unit-level coverage (versioning, views, leases, reclamation, crash
+recovery and the CLI administration subcommands) lives in
+`pynetdicom/apps/tests/test_qrscp_snapshots.py`.

@@ -839,3 +839,113 @@ Transfer Syntaxes
 +------------------------+----------------------------------------------------+
 | 1.2.840.10008.1.2.2    | Explicit VR Big Endian                             |
 +------------------------+----------------------------------------------------+
+
+
+Named Archive Snapshots
+=======================
+
+.. versionadded:: 1.3
+
+By default a same-UID C-STORE replacement overwrites the previous object, so a
+later C-GET for that *SOP Instance UID* can only return the newest version. The
+optional **named snapshot** feature makes every committed object version
+immutable and lets operators freeze named, point-in-time views of the archive
+that can be queried and retrieved long after the underlying instances have been
+replaced.
+
+The feature is available only on the standalone, single-catalog SQLite
+deployment (``sole_source``); it is not used during an online migration. The
+supported scope is Explicit VR Little Endian, uncompressed Secondary Capture
+Image Storage objects, queried with the Study Root IMAGE-level C-FIND and
+retrieved with the peer-level C-GET.
+
+Enabling snapshots
+------------------
+Snapshots are opt-in and can be switched on for an **existing** archive without
+a migration step. Set ``snapshots_enabled: True`` in the configuration file or
+start the service with the flag::
+
+    python -m pynetdicom qrscp --snapshots-enabled \
+        --database-location /var/lib/qrscp/instances.sqlite \
+        --instance-location /var/lib/qrscp/instances
+
+When enabled, object versions are stored as immutable, content-hashed files
+under ``<instance_location>/objects``. The first time a snapshot is created (or
+a new version is stored for an already-catalogued UID), the existing in-place
+object is adopted as the baseline version by hard-linking (or copying) it into
+the object store, so no bulk migration is required.
+
+How versions and snapshots work
+-------------------------------
+* Every confirmed C-STORE inserts a new immutable object version with a
+  monotonically increasing commit sequence. The legacy current-view catalog is
+  updated in the same SQLite transaction, so a success response always means a
+  retrievable committed version.
+* A snapshot records the largest commit sequence visible when it was created.
+  For each *SOP Instance UID* the snapshot resolves to the newest version whose
+  sequence is at or below that window. Additions and replacements committed
+  after creation never enter an existing snapshot.
+* Repeated C-FIND/C-GET against the same snapshot always return the same
+  versions, including after the process is restarted.
+* With no snapshot selected, queries and retrievals continue to use the current
+  committed view.
+
+Selecting a snapshot in a C-FIND or C-GET request
+-------------------------------------------------
+The snapshot name is carried in a private *Identifier* element. The private
+creator ``QRSCPPY`` in (0049,0010) reserves (0049,1010) (VR LO), which holds the
+snapshot name. For example, using pydicom::
+
+    identifier.add_new(0x00490010, "LO", "QRSCPPY")
+    identifier.add_new(0x00491010, "LO", "audit-2026-12")
+
+Requests without the element address the current view. Releasing a snapshot
+makes new requests unable to use it: a C-FIND fails with an identifier error
+and a C-GET returns a successful response with zero sub-operations.
+
+Managing snapshots
+------------------
+Administration commands operate on the archive and exit without starting the
+server. Each prints a JSON result::
+
+    # Freeze the current committed state under a name
+    python -m pynetdicom qrscp --snapshots-enabled \
+        --database-location .../instances.sqlite \
+        --instance-location .../instances \
+        --snapshot-create audit-2026-12
+
+    # List snapshots and their state
+    ... --snapshot-list
+
+    # Release a snapshot (new requests can no longer use it)
+    ... --snapshot-release audit-2026-12
+
+    # Reclaim disk space held by versions no longer needed
+    ... --snapshot-reclaim
+
+Read leases and space reclamation
+---------------------------------
+A C-GET opens a persistent *read lease* that pins every object file it is about
+to return, and closes the lease when the sub-operations finish (including when
+the peer disconnects mid-transfer). Releasing a snapshot therefore never
+interrupts a C-GET that has already started.
+
+``--snapshot-reclaim`` removes object versions that are not needed by any of:
+
+#. the current archive view,
+#. a snapshot that is still live, or
+#. an in-flight read lease.
+
+The protected set is computed first and the metadata deletions commit in a
+single write transaction; object files are unlinked only afterwards, so
+reclamation is safe to run while C-STOREs and snapshot reads continue.
+
+Crash consistency
+-----------------
+Object bytes are fully written, fsynced and atomically renamed into the object
+store *before* the metadata transaction that references them commits, and every
+metadata change is a single SQLite transaction. After a forced termination the
+service may therefore leave an uncommitted update (a partial temp file or an
+unfinished row), but on restart stale temp files and read leases are discarded,
+no half-written update is visible in any view, and every previously confirmed
+write and snapshot remains retrievable.

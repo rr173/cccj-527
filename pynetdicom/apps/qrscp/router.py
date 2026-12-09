@@ -77,10 +77,13 @@ class MigrationRouter:
         Path of the JSON file used to persist the migration state.
     """
 
-    def __init__(self, source=None, target=None, state_path=None):
+    def __init__(self, source=None, target=None, state_path=None, snapshots=None):
         self.source = source
         self.target = target
         self.state_path = os.path.abspath(state_path) if state_path else None
+        # Optional pynetdicom.apps.qrscp.snapshots.SnapshotStore. Only
+        # available for the standalone SQLite (sole source) deployment.
+        self.snapshots = snapshots
 
         self._lock = threading.RLock()
         self._phase_event = threading.Event()
@@ -509,8 +512,18 @@ class MigrationRouter:
     # ------------------------------------------------------------------
     # Reads
     # ------------------------------------------------------------------
-    def find(self, model, identifier):
-        """Return the merged list of matching instance rows for a query."""
+    def find(self, model, identifier, snapshot_name=None):
+        """Return the merged list of matching instance rows for a query.
+
+        When a SnapshotStore is enabled all reads go through its
+        versioned views; `snapshot_name` selects a named, immutable
+        snapshot while ``None`` reads the current committed view.
+        """
+        if self.snapshots is not None:
+            return self.snapshots.find(
+                model, identifier, snapshot_name=snapshot_name
+            )
+
         phase = self.phase
 
         if phase == SOLE_SOURCE:
@@ -547,6 +560,11 @@ class MigrationRouter:
 
     def shutdown(self):
         """Dispose of all backend engines."""
+        if self.snapshots is not None:
+            try:
+                self.snapshots.shutdown()
+            except SQLAlchemyError:
+                LOGGER.exception("Error disposing snapshot engine")
         for backend in (self.source, self.target):
             if backend is not None:
                 try:

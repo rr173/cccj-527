@@ -25,4 +25,8 @@ if __name__ == "__main__":
     else:
         app_path = _APPS[args[0]]
         app = importlib.import_module(app_path)
-        app.main(args[1:])
+        rc = app.main(args[1:])
+        # Some applications' administration subcommands return an exit code;
+        # the normal long-running entry points return None.
+        if isinstance(rc, int):
+            sys.exit(rc)

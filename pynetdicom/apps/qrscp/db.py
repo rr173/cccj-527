@@ -441,10 +441,12 @@ def search(model, identifier, session):
         raise ValueError(f"Unknown information model '{model.name}'")
 
     # Remove all optional keys, after this only unique/required will remain
-    for elem in identifier:
+    for elem in list(identifier):
         kw = elem.keyword
         if kw != "QueryRetrieveLevel" and kw not in _ATTRIBUTES:
-            delattr(identifier, kw)
+            # Tag-based removal: unknown/private elements have no resolvable
+            # keyword and ``delattr`` would raise AttributeError on them.
+            del identifier[elem.tag]
 
     if model in _C_GET or model in _C_MOVE:
         # Part 4, C.2.2.1.2: remove required keys from C-GET/C-MOVE

@@ -3,7 +3,9 @@
 The handlers are storage-backend agnostic: all routing decisions are made
 by the supplied :class:`~pynetdicom.apps.qrscp.router.MigrationRouter`,
 which may front the original SQLite catalog, the new PostgreSQL-capable
-catalog, or both during an online migration.
+catalog, or both during an online migration. When the optional named
+snapshot feature is enabled on a standalone SQLite archive, snapshot-aware
+versioned reads and writes go through the router's SnapshotStore.
 """
 
 import os
@@ -11,7 +13,11 @@ import os
 from pydicom import dcmread
 
 from pynetdicom.apps.qrscp.catalog import InvalidIdentifier
-from pynetdicom.apps.qrscp.router import SOLE_SOURCE, MIGRATING, SOLE_TARGET
+from pynetdicom.apps.qrscp.router import SOLE_SOURCE, MIGRATING
+from pynetdicom.apps.qrscp.snapshots import (
+    SnapshotUnavailable,
+    extract_snapshot_name,
+)
 
 
 def handle_echo(event, cli_config, logger):
@@ -73,8 +79,16 @@ def handle_find(event, router, cli_config, logger):
         yield 0x0000, None
         return
 
+    snapshot_name = extract_snapshot_name(event.identifier)
     try:
-        matches = router.find(model, event.identifier)
+        matches = router.find(
+            model, event.identifier, snapshot_name=snapshot_name
+        )
+    except SnapshotUnavailable as exc:
+        logger.error("C-FIND references an unavailable snapshot")
+        logger.error(str(exc))
+        yield 0xA900, None
+        return
     except InvalidIdentifier as exc:
         logger.error("Invalid C-FIND Identifier received")
         logger.error(str(exc))
@@ -133,39 +147,94 @@ def handle_get(event, router, cli_config, logger):
 
     model = event.request.AffectedSOPClassUID
 
+    snapshot_name = extract_snapshot_name(event.identifier)
+    store = getattr(router, "snapshots", None)
+    read_id = None
+    # A C-GET handler's first yield is interpreted by pynetdicom as the
+    # sub-operation count (an int); it cannot carry a failure status. When a
+    # request cannot be resolved we therefore yield a zero count, which the
+    # service class answers with a successful, zero-sub-operation response
+    # (the same observable behaviour as an empty match set).
+    zero_match = False
     try:
-        matches = router.find(model, event.identifier)
-    except InvalidIdentifier as exc:
-        logger.error("Invalid C-GET Identifier received")
-        logger.error(str(exc))
-        yield 0xA900, None
-        return
-    except Exception as exc:  # noqa: BLE001
-        logger.error("Exception occurred while querying the catalogs")
-        logger.exception(exc)
-        yield 0xC420, None
-        return
+        if store is not None:
+            # Open the read lease before yielding anything: every backing
+            # object file is pinned until this generator finishes, so
+            # releasing the snapshot (or reclaiming space) concurrently
+            # cannot break an in-flight C-GET.
+            try:
+                read_id, matches = store.open_read(
+                    model, event.identifier, snapshot_name=snapshot_name
+                )
+            except SnapshotUnavailable as exc:
+                logger.error("C-GET references an unavailable snapshot")
+                logger.error(str(exc))
+                zero_match = True
+                matches = []
+            except InvalidIdentifier as exc:
+                logger.error("Invalid C-GET Identifier received")
+                logger.error(str(exc))
+                zero_match = True
+                matches = []
+            except Exception as exc:  # noqa: BLE001
+                logger.error("Exception occurred while opening the read lease")
+                logger.exception(exc)
+                zero_match = True
+                matches = []
+        else:
+            try:
+                matches = router.find(
+                    model, event.identifier, snapshot_name=snapshot_name
+                )
+            except SnapshotUnavailable as exc:
+                logger.error("C-GET references an unavailable snapshot")
+                logger.error(str(exc))
+                zero_match = True
+                matches = []
+            except InvalidIdentifier as exc:
+                logger.error("Invalid C-GET Identifier received")
+                logger.error(str(exc))
+                zero_match = True
+                matches = []
+            except Exception as exc:  # noqa: BLE001
+                logger.error("Exception occurred while querying the catalogs")
+                logger.exception(exc)
+                zero_match = True
+                matches = []
 
-    # Yield number of sub-operations
-    yield len(matches)
-
-    # Yield results - each match references the immutable object file that
-    # corresponded to its catalog record at query time, so every sub-operation
-    # returns the complete object matching that record.
-    for match in matches:
-        if event.is_cancelled:
-            yield 0xFE00, None
+        if zero_match:
+            yield 0
             return
 
-        try:
-            ds = dcmread(match.filename)
-        except Exception as exc:  # noqa: BLE001
-            logger.error(f"Error reading file: {match.filename}")
-            logger.exception(exc)
-            yield 0xC421, None
-            continue
+        # Yield number of sub-operations
+        yield len(matches)
 
-        yield 0xFF00, ds
+        # Yield results - each match references the immutable object file
+        # that corresponded to its catalog record at query time, so every
+        # sub-operation returns the complete object matching that record.
+        for match in matches:
+            if event.is_cancelled:
+                yield 0xFE00, None
+                return
+
+            try:
+                ds = dcmread(match.filename)
+            except Exception as exc:  # noqa: BLE001
+                logger.error(f"Error reading file: {match.filename}")
+                logger.exception(exc)
+                yield 0xC421, None
+                continue
+
+            yield 0xFF00, ds
+    finally:
+        # Runs on normal exhaustion, cancellation and generator close
+        # (e.g. the peer aborts mid-transfer). A killed process leaves the
+        # lease row behind, but startup recovery discards stale leases.
+        if store is not None and read_id is not None:
+            try:
+                store.close_read(read_id)
+            except Exception:  # noqa: BLE001
+                logger.exception("Failed closing C-GET read lease")
 
 
 def handle_move(event, destinations, router, cli_config, logger):
@@ -291,6 +360,21 @@ def handle_store(event, router, cli_config, logger):
     phase = router.phase
 
     if phase == SOLE_SOURCE:
+        if router.snapshots is not None:
+            # Versioned, snapshot-enabled archive: the object file is made
+            # durable first and the new version commits in one database
+            # transaction, so a success response always means a retrievable
+            # committed version.
+            try:
+                router.snapshots.store(ds)
+            except Exception as exc:  # noqa: BLE001
+                logger.error("Failed persisting versioned instance")
+                logger.exception(exc)
+                # Failed - Out of Resources
+                return 0xA700
+            logger.info("Instance committed as a new archived version")
+            return 0x0000
+
         # Preserve the original legacy behaviour: the object is written to
         # the storage directory first and a catalog failure does not change
         # the successful C-STORE response.

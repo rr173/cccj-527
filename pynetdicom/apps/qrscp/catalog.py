@@ -268,15 +268,25 @@ _INSTANCE_ATTRS = [
 # ---------------------------------------------------------------------------
 # Unified C-FIND / C-GET / C-MOVE query building
 # ---------------------------------------------------------------------------
-def _joined_query(session, instance_cls):
+def _joined_query(session, instance_cls, base_query=None):
     """Return a query over `instance_cls` joined to every parent level.
 
     The query exposes every supported attribute as a flat, filterable set
     regardless of whether the underlying schema is flat (legacy) or
-    normalised (new).
+    normalised (new). `base_query` optionally supplies an already filtered
+    query (e.g. a snapshot version window) over the same instance class.
     """
+    if base_query is not None:
+        return base_query
+
+    if base_query is not None:
+        return base_query
+
     if instance_cls is db.Instance:
         return session.query(db.Instance)
+
+    if instance_cls.__name__ == "SnapObject":
+        return session.query(instance_cls)
 
     return (
         session.query(NInstance)
@@ -291,6 +301,11 @@ def _attr_column(instance_cls, name):
     """Return the ORM column for attribute `name` on `instance_cls`."""
     if instance_cls is db.Instance:
         return getattr(db.Instance, name)
+
+    # The snapshot version table stores every supported attribute in one
+    # flat row, verbatim (no sentinel encoding).
+    if instance_cls.__name__ == "SnapObject":
+        return getattr(instance_cls, name)
 
     # Map a flat attribute name onto the normalised table that owns it.
     if name in ("patient_id", "patient_name"):
@@ -315,6 +330,9 @@ def _attr_column(instance_cls, name):
 def _encode_filter_value(instance_cls, name, value):
     """Encode a filter value for the normalised schema's sentinel keys."""
     if instance_cls is db.Instance or value is None:
+        return value
+    # The snapshot table stores unique keys verbatim.
+    if instance_cls.__name__ == "SnapObject":
         return value
     # Only the nullable hierarchy unique keys use the sentinel. The SOP
     # Instance UID is mandatory and stored verbatim.
@@ -421,7 +439,7 @@ def decode_row_uid(row):
     return _decode_key(raw) if isinstance(row, NInstance) else raw
 
 
-def search_catalog(model, identifier, session, instance_cls):
+def search_catalog(model, identifier, session, instance_cls, base_query=None):
     """Search a catalog backend using a Query/Retrieve *Identifier*.
 
     Parameters
@@ -434,6 +452,9 @@ def search_catalog(model, identifier, session, instance_cls):
         The session to use.
     instance_cls : class
         Either :class:`db.Instance` (legacy) or :class:`NInstance`.
+    base_query : sqlalchemy.orm.query.Query, optional
+        An existing query over `instance_cls` to extend, for example a
+        snapshot version-window subquery.
 
     Returns
     -------
@@ -444,10 +465,12 @@ def search_catalog(model, identifier, session, instance_cls):
         raise ValueError(f"Unknown information model '{model.name}'")
 
     # Remove all optional keys, leaving only unique/required keys
-    for elem in identifier:
+    for elem in list(identifier):
         kw = elem.keyword
         if kw != "QueryRetrieveLevel" and kw not in _ATTRIBUTES:
-            delattr(identifier, kw)
+            # Tag-based removal: unknown/private elements have no resolvable
+            # keyword and ``delattr`` would raise AttributeError on them.
+            del identifier[elem.tag]
 
     if model in (
         PatientRootQueryRetrieveInformationModelGet,
@@ -458,13 +481,13 @@ def search_catalog(model, identifier, session, instance_cls):
         # Part 4, C.2.2.1.2: remove required keys from C-GET/C-MOVE
         for kw, value in _ATTRIBUTES.items():
             if value[1] == "R" and kw in identifier:
-                delattr(identifier, kw)
+                del identifier[kw]
 
     # Raises InvalidIdentifier if the Identifier is invalid
     _check_identifier(identifier, model)
     attr = _model_attributes(model)
 
-    query = _joined_query(session, instance_cls)
+    query = _joined_query(session, instance_cls, base_query)
     for level, keywords in attr.items():
         keywords = [kw for kw in keywords if kw in identifier]
         ds = Dataset()

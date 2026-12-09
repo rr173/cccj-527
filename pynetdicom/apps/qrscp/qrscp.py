@@ -48,6 +48,7 @@ from pynetdicom.apps.qrscp.handlers import (
 )
 from pynetdicom.apps.qrscp import catalog, db
 from pynetdicom.apps.qrscp.router import MigrationRouter, SOLE_TARGET
+from pynetdicom.apps.qrscp import snapshots as snapshot_mod
 
 # Use `None` for empty values
 pydicom.config.use_none_as_empty_text_VR_value = True
@@ -283,6 +284,45 @@ def _setup_argparser(args=None):
         type=float,
     )
 
+    snap_opts = parser.add_argument_group("Snapshot Options")
+    snap_opts.add_argument(
+        "--snapshots-enabled",
+        help=(
+            "enable the optional named snapshot/versioning feature for the "
+            "standalone SQLite archive"
+        ),
+        action="store_true",
+    )
+    snap_opts.add_argument(
+        "--snapshot-create",
+        metavar="[n]ame",
+        help=(
+            "create a named snapshot of the current committed archive state "
+            "and exit without starting the server"
+        ),
+        type=str,
+    )
+    snap_opts.add_argument(
+        "--snapshot-release",
+        metavar="[n]ame",
+        help="release a named snapshot and exit without starting the server",
+        type=str,
+    )
+    snap_opts.add_argument(
+        "--snapshot-list",
+        help="list the snapshots and exit without starting the server",
+        action="store_true",
+    )
+    snap_opts.add_argument(
+        "--snapshot-reclaim",
+        help=(
+            "reclaim disk space held by object versions no longer needed by "
+            "the current archive, live snapshots or in-flight reads, then "
+            "exit without starting the server"
+        ),
+        action="store_true",
+    )
+
     return parser.parse_args(args)
 
 
@@ -325,17 +365,39 @@ def clean(db_path, instance_path, logger):
 
         storage_cleaned = True
         for fpath in fpaths:
+            # Legacy rows store paths relative to the database file, while
+            # snapshot-enabled rows store absolute object paths.
+            target = (
+                fpath
+                if os.path.isabs(fpath)
+                else os.path.join(instance_path, fpath)
+            )
             try:
-                os.remove(os.path.join(instance_path, fpath))
+                os.remove(target)
             except Exception as exc:
-                logger.error(f"Unable to delete the instance at '{fpath}'")
+                logger.error(f"Unable to delete the instance at '{target}'")
                 logger.exception(exc)
                 storage_cleaned = False
 
-        if storage_cleaned:
-            logger.info("Storage directory cleaned successfully")
-        else:
-            logger.error("Failed to clean storage directory")
+        # When the snapshot feature has been used, the versioned object
+        # store lives under <instance_path>/objects and its tables in the
+        # same database file.
+        objects_dir = os.path.join(instance_path, "objects")
+        if os.path.isdir(objects_dir):
+            try:
+                for name in os.listdir(objects_dir):
+                    try:
+                        os.remove(os.path.join(objects_dir, name))
+                    except OSError as exc:
+                        logger.error(
+                            f"Unable to delete object file '{name}'"
+                        )
+                        logger.exception(exc)
+                        storage_cleaned = False
+            except OSError as exc:
+                logger.error("Unable to list the object storage directory")
+                logger.exception(exc)
+                storage_cleaned = False
 
         database_cleaned = False
         try:
@@ -348,6 +410,14 @@ def clean(db_path, instance_path, logger):
             session.rollback()
         finally:
             session.close()
+
+        if database_cleaned:
+            try:
+                snapshot_mod.SnapBase.metadata.drop_all(engine)
+            except Exception as exc:  # noqa: BLE001
+                logger.error("Failed to drop snapshot tables")
+                logger.exception(exc)
+                database_cleaned = False
 
         return database_cleaned and storage_cleaned
 
@@ -382,12 +452,30 @@ def _build_router(config, args, instance_dir, db_path, logger):
         else os.path.join(os.path.dirname(instance_dir), state_cfg)
     )
 
+    snapshots_enabled = app.getboolean("snapshots_enabled", fallback=False)
+    if snapshots_enabled and target_url:
+        raise ValueError(
+            "Named snapshots require the standalone SQLite archive; disable "
+            "the target database URL to use snapshots"
+        )
+
     source = catalog.LegacyBackend("source", db_path, instance_dir)
     source.create_schema()
 
     if not target_url:
         # Original, single-catalog deployment.
-        return MigrationRouter(source=source, target=None, state_path=state_path)
+        snapshot_store = None
+        if snapshots_enabled:
+            # Server startup: run one-time recovery of stale leases/files.
+            snapshot_store = _build_snapshot_store(
+                db_path, instance_dir, recovery=True
+            )
+        return MigrationRouter(
+            source=source,
+            target=None,
+            state_path=state_path,
+            snapshots=snapshot_store,
+        )
 
     target = catalog.NormalizedBackend("target", target_url, target_dir)
     target.create_schema()
@@ -416,6 +504,59 @@ def _build_router(config, args, instance_dir, db_path, logger):
         )
 
     return router
+
+
+def _build_snapshot_store(db_path, instance_dir, recovery=False):
+    """Construct and initialise the snapshot-enabled versioned archive.
+
+    `recovery=True` is used when the archive server starts and performs
+    one-time cleanup of stale leases and partial files. Administration
+    subcommands use the default ``False`` so they never disturb leases or
+    object files while the server may be running.
+    """
+    store = snapshot_mod.SnapshotStore(db_path, instance_dir)
+    store.initialize(recovery=recovery)
+    return store
+
+
+def _run_snapshot_admin(args, db_path, instance_dir, logger):
+    """Execute a snapshot management CLI command and return an exit code."""
+    if args.target_database_url:
+        logger.error("Snapshots are only supported on the standalone SQLite archive")
+        return 2
+
+    store = _build_snapshot_store(db_path, instance_dir)
+    try:
+        if args.snapshot_create:
+            try:
+                result = store.create_snapshot(args.snapshot_create)
+            except snapshot_mod.SnapshotExists as exc:
+                logger.error(str(exc))
+                return 1
+            print(json.dumps(result, indent=2, sort_keys=True))
+            return 0
+
+        if args.snapshot_release:
+            try:
+                result = store.release_snapshot(args.snapshot_release)
+            except snapshot_mod.SnapshotUnavailable as exc:
+                logger.error(str(exc))
+                return 1
+            print(json.dumps(result, indent=2, sort_keys=True))
+            return 0
+
+        if args.snapshot_list:
+            print(json.dumps(store.list_snapshots(), indent=2, sort_keys=True))
+            return 0
+
+        if args.snapshot_reclaim:
+            result = store.reclaim()
+            print(json.dumps(result, indent=2, sort_keys=True))
+            return 0
+    finally:
+        store.shutdown()
+
+    return None
 
 
 def main(args=None):
@@ -460,6 +601,8 @@ def main(args=None):
         config["DEFAULT"]["target_instance_location"] = args.target_instance_location
     if args.migration_state:
         config["DEFAULT"]["migration_state_location"] = args.migration_state
+    if args.snapshots_enabled:
+        config["DEFAULT"]["snapshots_enabled"] = "True"
 
     # Log configuration settings
     _log_config(config, APP_LOGGER)
@@ -486,6 +629,19 @@ def main(args=None):
     else:
         db_path = db_location
     db.create(db_path)
+
+    # Standalone snapshot administration: operate on the archive and exit.
+    admin_requested = any(
+        (
+            args.snapshot_create,
+            args.snapshot_release,
+            args.snapshot_list,
+            args.snapshot_reclaim,
+        )
+    )
+    if admin_requested:
+        os.makedirs(instance_dir, exist_ok=True)
+        return _run_snapshot_admin(args, db_path, instance_dir, APP_LOGGER)
 
     # Standalone status check: do not start the server.
     if args.migration_status:
@@ -592,4 +748,8 @@ def main(args=None):
 
 
 if __name__ == "__main__":
-    main()
+    _rc = main()
+    # Administration subcommands return an exit code; the long-running
+    # server returns None.
+    if _rc is not None:
+        sys.exit(_rc)
