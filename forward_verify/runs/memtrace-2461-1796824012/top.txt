@@ -1,0 +1,77 @@
+[threshold cur=43564954] cur=45317456 peak=45317461
+<Statistic traceback=<Traceback (<Frame filename='/workspace/pynetdicom/dimse_messages.py' lineno=626>,)> size=17750635 count=2158>
+<Statistic traceback=<Traceback (<Frame filename='<frozen importlib._bootstrap_external>' lineno=729>,)> size=13529138 count=109657>
+<Statistic traceback=<Traceback (<Frame filename='<frozen importlib._bootstrap>' lineno=241>,)> size=2098406 count=21396>
+<Statistic traceback=<Traceback (<Frame filename='/workspace/pynetdicom/status.py' lineno=287>,)> size=376856 count=4097>
+<Statistic traceback=<Traceback (<Frame filename='/workspace/pynetdicom/status.py' lineno=245>,)> size=376856 count=4097>
+<Statistic traceback=<Traceback (<Frame filename='/workspace/pynetdicom/status.py' lineno=219>,)> size=376856 count=4097>
+<Statistic traceback=<Traceback (<Frame filename='/workspace/pynetdicom/status.py' lineno=173>,)> size=376856 count=4097>
+<Statistic traceback=<Traceback (<Frame filename='/workspace/pynetdicom/status.py' lineno=129>,)> size=376856 count=4097>
+<Statistic traceback=<Traceback (<Frame filename='/workspace/pynetdicom/status.py' lineno=99>,)> size=376856 count=4097>
+<Statistic traceback=<Traceback (<Frame filename='/workspace/pynetdicom/status.py' lineno=460>,)> size=376072 count=4083>
+<Statistic traceback=<Traceback (<Frame filename='/home/node/.local/lib/python3.11/site-packages/pydicom/uid.py' lineno=77>,)> size=343295 count=4792>
+<Statistic traceback=<Traceback (<Frame filename='/usr/lib/python3.11/inspect.py' lineno=894>,)> size=258943 count=332>
+<Statistic traceback=<Traceback (<Frame filename='<frozen abc>' lineno=106>,)> size=196663 count=784>
+<Statistic traceback=<Traceback (<Frame filename='/home/node/.local/lib/python3.11/site-packages/pydicom/_dicom_dict.py' lineno=4>,)> size=147840 count=6>
+<Statistic traceback=<Traceback (<Frame filename='/workspace/pynetdicom/status.py' lineno=459>,)> size=131072 count=4096>
+<Statistic traceback=<Traceback (<Frame filename='/workspace/pynetdicom/status.py' lineno=286>,)> size=131072 count=4096>
+<Statistic traceback=<Traceback (<Frame filename='/workspace/pynetdicom/status.py' lineno=244>,)> size=131072 count=4096>
+<Statistic traceback=<Traceback (<Frame filename='/workspace/pynetdicom/status.py' lineno=218>,)> size=131072 count=4096>
+<Statistic traceback=<Traceback (<Frame filename='/workspace/pynetdicom/status.py' lineno=172>,)> size=131072 count=4096>
+<Statistic traceback=<Traceback (<Frame filename='/workspace/pynetdicom/status.py' lineno=128>,)> size=131072 count=4096>
+<Statistic traceback=<Traceback (<Frame filename='/workspace/pynetdicom/status.py' lineno=98>,)> size=131072 count=4096>
+<Statistic traceback=<Traceback (<Frame filename='/home/node/.local/lib/python3.11/site-packages/pydicom/datadict.py' lineno=458>,)> size=103992 count=4>
+<Statistic traceback=<Traceback (<Frame filename='/workspace/pynetdicom/dimse_messages.py' lineno=624>,)> size=86240 count=2156>
+<Statistic traceback=<Traceback (<Frame filename='/workspace/pynetdicom/sop_class.py' lineno=165>,)> size=84672 count=504>
+<Statistic traceback=<Traceback (<Frame filename='<frozen importlib._bootstrap_external>' lineno=128>,)> size=66219 count=573>
+<Statistic traceback=<Traceback (<Frame filename='/usr/lib/python3.11/functools.py' lineno=52>,)> size=65650 count=364>
+<Statistic traceback=<Traceback (<Frame filename='/workspace/pynetdicom/pdu_primitives.py' lineno=903>,)> size=60368 count=1078>
+<Statistic traceback=<Traceback (<Frame filename='/usr/lib/python3.11/collections/__init__.py' lineno=501>,)> size=56353 count=257>
+<Statistic traceback=<Traceback (<Frame filename='/workspace/pynetdicom/presentation.py' lineno=936>,)> size=55280 count=742>
+<Statistic traceback=<Traceback (<Frame filename='/usr/lib/python3.11/re/_compiler.py' lineno=759>,)> size=51864 count=91>
+<Statistic traceback=<Traceback (<Frame filename='/usr/lib/python3.11/functools.py' lineno=61>,)> size=51088 count=249>
+<Statistic traceback=<Traceback (<Frame filename='/usr/lib/python3.11/threading.py' lineno=258>,)> size=48640 count=128>
+<Statistic traceback=<Traceback (<Frame filename='/usr/lib/python3.11/typing.py' lineno=341>,)> size=43240 count=373>
+<Statistic traceback=<Traceback (<Frame filename='<frozen importlib._bootstrap_external>' lineno=815>,)> size=42888 count=562>
+<Statistic traceback=<Traceback (<Frame filename='<frozen abc>' lineno=107>,)> size=42664 count=202>
+<Statistic traceback=<Traceback (<Frame filename='/home/node/.local/lib/python3.11/site-packages/numpy/_core/overrides.py' lineno=164>,)> size=41126 count=649>
+<Statistic traceback=<Traceback (<Frame filename='/usr/lib/python3.11/enum.py' lineno=1779>,)> size=40752 count=566>
+<Statistic traceback=<Traceback (<Frame filename='/usr/lib/python3.11/stringprep.py' lineno=30>,)> size=36952 count=2>
+<Statistic traceback=<Traceback (<Frame filename='<frozen importlib._bootstrap>' lineno=49>,)> size=36520 count=537>
+<Statistic traceback=<Traceback (<Frame filename='/usr/lib/python3.11/enum.py' lineno=495>,)> size=36000 count=143>
+<Statistic traceback=<Traceback (<Frame filename='/workspace/pynetdicom/dimse_messages.py' lineno=625>,)> size=34464 count=1077>
+<Statistic traceback=<Traceback (<Frame filename='/home/node/.local/lib/python3.11/site-packages/numpy/_core/overrides.py' lineno=28>,)> size=31679 count=9>
+<Statistic traceback=<Traceback (<Frame filename='/usr/lib/python3.11/typing.py' lineno=1338>,)> size=28920 count=278>
+<Statistic traceback=<Traceback (<Frame filename='<frozen abc>' lineno=123>,)> size=28298 count=274>
+<Statistic traceback=<Traceback (<Frame filename='<frozen importlib._bootstrap_external>' lineno=1667>,)> size=27632 count=51>
+<Statistic traceback=<Traceback (<Frame filename='<frozen importlib._bootstrap_external>' lineno=1659>,)> size=27503 count=447>
+<Statistic traceback=<Traceback (<Frame filename='<frozen importlib._bootstrap_external>' lineno=1600>,)> size=26896 count=558>
+<Statistic traceback=<Traceback (<Frame filename='/home/node/.local/lib/python3.11/site-packages/numpy/lib/_function_base_impl.py' lineno=2268>,)> size=26797 count=12>
+<Statistic traceback=<Traceback (<Frame filename='/usr/lib/python3.11/enum.py' lineno=1774>,)> size=25616 count=311>
+<Statistic traceback=<Traceback (<Frame filename='/workspace/pynetdicom/presentation.py' lineno=494>,)> size=21056 count=376>
+
+--- by traceback (top 12) ---
+/usr/lib/python3.11/threading.py:1038: size=16.9 MiB, count=2158, average=8226 B
+
+<frozen importlib._bootstrap>:1178: size=1995 KiB, count=16266, average=126 B
+
+<frozen importlib._bootstrap>:1178: size=1312 KiB, count=20665, average=65 B
+
+<frozen importlib._bootstrap>:1149: size=1093 KiB, count=12428, average=90 B
+
+<frozen importlib._bootstrap>:690: size=492 KiB, count=2477, average=203 B
+
+/usr/lib/python3.11/http/client.py:1423: size=372 KiB, count=3853, average=99 B
+
+<frozen importlib._bootstrap>:1178: size=368 KiB, count=4097, average=92 B
+
+<frozen importlib._bootstrap>:1178: size=368 KiB, count=4097, average=92 B
+
+<frozen importlib._bootstrap>:1178: size=368 KiB, count=4097, average=92 B
+
+<frozen importlib._bootstrap>:1178: size=368 KiB, count=4097, average=92 B
+
+<frozen importlib._bootstrap>:1178: size=368 KiB, count=4097, average=92 B
+
+<frozen importlib._bootstrap>:1178: size=368 KiB, count=4097, average=92 B
+

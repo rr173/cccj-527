@@ -79,6 +79,7 @@ movescu = "pynetdicom.apps.movescu.movescu:main"
 qrscp = "pynetdicom.apps.qrscp.qrscp:main"
 storescp = "pynetdicom.apps.storescp.storescp:main"
 storescu = "pynetdicom.apps.storescu.storescu:main"
+forwardscp = "pynetdicom.apps.forwardscp.cli:main"
 
 
 [tool.black]

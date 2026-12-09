@@ -1,0 +1,63 @@
+{
+ "1.2.826.0.1.3680043.8.498.fwdfunc.rich-main": {
+  "rows": 8,
+  "columns": 16,
+  "frames": 2,
+  "kind": 0,
+  "rich": true
+ },
+ "1.2.826.0.1.3680043.8.498.fwdfunc.concurrent-other-conn": {
+  "rows": 8,
+  "columns": 8,
+  "frames": 1,
+  "kind": 1
+ },
+ "1.2.826.0.1.3680043.8.498.fwdfunc.good-follow-0": {
+  "rows": 4,
+  "columns": 4,
+  "frames": 1,
+  "kind": 0
+ },
+ "1.2.826.0.1.3680043.8.498.fwdfunc.good-follow-1": {
+  "rows": 4,
+  "columns": 4,
+  "frames": 1,
+  "kind": 1
+ },
+ "1.2.826.0.1.3680043.8.498.fwdfunc.good-follow-2": {
+  "rows": 4,
+  "columns": 4,
+  "frames": 1,
+  "kind": 0
+ },
+ "1.2.826.0.1.3680043.8.498.fwdfunc.good-follow-3": {
+  "rows": 4,
+  "columns": 4,
+  "frames": 1,
+  "kind": 1
+ },
+ "1.2.826.0.1.3680043.8.498.fwdfunc.good-follow-4": {
+  "rows": 4,
+  "columns": 4,
+  "frames": 1,
+  "kind": 0
+ },
+ "1.2.826.0.1.3680043.8.498.fwdfunc.good-follow-5": {
+  "rows": 4,
+  "columns": 4,
+  "frames": 1,
+  "kind": 1
+ },
+ "1.2.826.0.1.3680043.8.498.fwdfunc.good-follow-6": {
+  "rows": 4,
+  "columns": 4,
+  "frames": 1,
+  "kind": 0
+ },
+ "1.2.826.0.1.3680043.8.498.fwdfunc.good-follow-7": {
+  "rows": 4,
+  "columns": 4,
+  "frames": 1,
+  "kind": 1
+ }
+}

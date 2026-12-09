@@ -1,0 +1,23 @@
+{
+ "statuses_ok": true,
+ "overlap_ok": true,
+ "archive_verified": true,
+ "rss_delta_median_bytes": 1019904,
+ "rss_delta_t0_bytes": 1019904,
+ "rss_delta_min_bytes": 1019904,
+ "rss_peak_bytes": 52314112,
+ "rss_baseline_median_bytes": 51294208,
+ "rss_gate_32MiB": true,
+ "overlap_seconds": 4.007311484077945,
+ "result_a": {
+  "status": 0,
+  "duration": 4.111237016040832,
+  "instance": "1.2.826.0.1.3680043.8.498.930001"
+ },
+ "result_b": {
+  "status": 0,
+  "duration": 4.073152903933078,
+  "instance": "1.2.826.0.1.3680043.8.498.930002"
+ },
+ "run_dir": "/workspace/forward_verify/runs/rss-2714-1796824384"
+}

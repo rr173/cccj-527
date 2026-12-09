@@ -1,0 +1,211 @@
+{
+ "passed": 23,
+ "failed": 18,
+ "results": [
+  {
+   "name": "A1 rich image acquisition got success (0x0000)",
+   "ok": false,
+   "detail": "status=49152"
+  },
+  {
+   "name": "A2 archive wrote receipt for rich instance",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "A3 archive verified all fields/pixels/structure",
+   "ok": false,
+   "detail": "{\"bits_allocated\": true, \"class\": true, \"columns\": true, \"frames\": true, \"photometric\": true, \"pixel_bad_samples\": 0, \"pixel_length\": true, \"pixel_representation\": true, \"pixels_exact\": true, \"rich\": true, \"rows\": true, \"samples_per_pixel\": true}"
+  },
+  {
+   "name": "A4 pixel length 8*16*2*2 = 512 bytes",
+   "ok": true,
+   "detail": "512"
+  },
+  {
+   "name": "A5 rich VR/sequence details all preserved",
+   "ok": true,
+   "detail": "failed=[]"
+  },
+  {
+   "name": "B1 bad case 'truncated-value' got non-success",
+   "ok": true,
+   "detail": "status=49681 comment=None"
+  },
+  {
+   "name": "B1 same-connection follow-up 'llow-0' got success",
+   "ok": false,
+   "detail": "status=49152"
+  },
+  {
+   "name": "B1 follow-up archived with exact pixels",
+   "ok": false,
+   "detail": "{\"bits_allocated\": true, \"class\": true, \"columns\": true, \"frames\": true, \"photometric\": true, \"pixel_bad_samples\": 0, \"pixel_length\": true, \"pixel_representation\": true, \"pixels_exact\": true, \"rich\": true, \"rows\": true, \"samples_per_pixel\": true}"
+  },
+  {
+   "name": "B2 bad case 'element-crosses-item' got non-success",
+   "ok": true,
+   "detail": "status=49681 comment=None"
+  },
+  {
+   "name": "B2 same-connection follow-up 'llow-1' got success",
+   "ok": false,
+   "detail": "status=49152"
+  },
+  {
+   "name": "B2 follow-up archived with exact pixels",
+   "ok": false,
+   "detail": "{\"bits_allocated\": true, \"class\": true, \"columns\": true, \"frames\": true, \"photometric\": true, \"pixel_bad_samples\": 0, \"pixel_length\": true, \"pixel_representation\": true, \"pixels_exact\": true, \"rich\": true, \"rows\": true, \"samples_per_pixel\": true}"
+  },
+  {
+   "name": "B3 bad case 'missing-sequence-delimiter' got non-success",
+   "ok": true,
+   "detail": "status=49681 comment=None"
+  },
+  {
+   "name": "B3 same-connection follow-up 'llow-2' got success",
+   "ok": false,
+   "detail": "status=49152"
+  },
+  {
+   "name": "B3 follow-up archived with exact pixels",
+   "ok": false,
+   "detail": "{\"bits_allocated\": true, \"class\": true, \"columns\": true, \"frames\": true, \"photometric\": true, \"pixel_bad_samples\": 0, \"pixel_length\": true, \"pixel_representation\": true, \"pixels_exact\": true, \"rich\": true, \"rows\": true, \"samples_per_pixel\": true}"
+  },
+  {
+   "name": "B4 bad case 'missing-item-delimiter' got non-success",
+   "ok": true,
+   "detail": "status=49681 comment=None"
+  },
+  {
+   "name": "B4 same-connection follow-up 'llow-3' got success",
+   "ok": false,
+   "detail": "status=49152"
+  },
+  {
+   "name": "B4 follow-up archived with exact pixels",
+   "ok": false,
+   "detail": "{\"bits_allocated\": true, \"class\": true, \"columns\": true, \"frames\": true, \"photometric\": true, \"pixel_bad_samples\": 0, \"pixel_length\": true, \"pixel_representation\": true, \"pixels_exact\": true, \"rich\": true, \"rows\": true, \"samples_per_pixel\": true}"
+  },
+  {
+   "name": "B5 bad case 'pixel-length-mismatch' got non-success",
+   "ok": true,
+   "detail": "status=49681 comment=None"
+  },
+  {
+   "name": "B5 same-connection follow-up 'llow-4' got success",
+   "ok": false,
+   "detail": "status=49152"
+  },
+  {
+   "name": "B5 follow-up archived with exact pixels",
+   "ok": false,
+   "detail": "{\"bits_allocated\": true, \"class\": true, \"columns\": true, \"frames\": true, \"photometric\": true, \"pixel_bad_samples\": 0, \"pixel_length\": true, \"pixel_representation\": true, \"pixels_exact\": true, \"rich\": true, \"rows\": true, \"samples_per_pixel\": true}"
+  },
+  {
+   "name": "B6 bad case 'identity-mismatch' got non-success",
+   "ok": true,
+   "detail": "status=49681 comment=None"
+  },
+  {
+   "name": "B6 same-connection follow-up 'llow-5' got success",
+   "ok": false,
+   "detail": "status=49152"
+  },
+  {
+   "name": "B6 follow-up archived with exact pixels",
+   "ok": false,
+   "detail": "{\"bits_allocated\": true, \"class\": true, \"columns\": true, \"frames\": true, \"photometric\": true, \"pixel_bad_samples\": 0, \"pixel_length\": true, \"pixel_representation\": true, \"pixels_exact\": true, \"rich\": true, \"rows\": true, \"samples_per_pixel\": true}"
+  },
+  {
+   "name": "B7 bad case 'un-vr-unsupported' got non-success",
+   "ok": true,
+   "detail": "status=49681 comment=None"
+  },
+  {
+   "name": "B7 same-connection follow-up 'llow-6' got success",
+   "ok": false,
+   "detail": "status=49152"
+  },
+  {
+   "name": "B7 follow-up archived with exact pixels",
+   "ok": false,
+   "detail": "{\"bits_allocated\": true, \"class\": true, \"columns\": true, \"frames\": true, \"photometric\": true, \"pixel_bad_samples\": 0, \"pixel_length\": true, \"pixel_representation\": true, \"pixels_exact\": true, \"rich\": true, \"rows\": true, \"samples_per_pixel\": true}"
+  },
+  {
+   "name": "B-conc concurrent connection thread finished",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "B-conc other connection got success",
+   "ok": false,
+   "detail": "{'status': 49152}"
+  },
+  {
+   "name": "B-conc concurrent image archived correctly",
+   "ok": false,
+   "detail": "{\"bits_allocated\": true, \"class\": true, \"columns\": true, \"frames\": true, \"photometric\": true, \"pixel_bad_samples\": 0, \"pixel_length\": true, \"pixel_representation\": true, \"pixels_exact\": true, \"rich\": true, \"rows\": true, \"samples_per_pixel\": true}"
+  },
+  {
+   "name": "B-archive-no-bad: archive receipts contain no forbidden UID",
+   "ok": true,
+   "detail": "forbidden=[]"
+  },
+  {
+   "name": "B-log 'truncated-value' reason logged (('truncated',))",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "B-log 'element-crosses-item' reason logged (('crosses', 'owning item'))",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "B-log 'missing-sequence-delimiter' reason logged (('Sequence Delimitation', 'missing'))",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "B-log 'missing-item-delimiter' reason logged (('Item Delimitation', 'missing'))",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "B-log 'pixel-length-mismatch' reason logged (('PixelData byte count', 'does not match'))",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "B-log 'identity-mismatch' reason logged (('mismatch',))",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "B-log 'un-vr-unsupported' reason logged (('UN', 'not supported'))",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "C1 archive rejection relayed as non-success",
+   "ok": true,
+   "detail": "status=42752"
+  },
+  {
+   "name": "C2 rejecting archive recorded the object",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "D1 archive abort before confirm -> acquisition non-success",
+   "ok": true,
+   "detail": "status=49152"
+  },
+  {
+   "name": "E1 unreachable archive -> acquisition non-success",
+   "ok": true,
+   "detail": "status=290"
+  }
+ ]
+}
